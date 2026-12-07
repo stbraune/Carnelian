@@ -2002,9 +2002,10 @@ def apply(cfg: dict[str, Any], *, klass: str = "other", data_dir: str | Path | N
             cfg["mtp"] = q4_mode == "mtp"
             return Decision(q4_mode, q4_mode)
         form = engine_form(engine)
-        if backend != "cuda" or form == FORM_NONE:
+        # Carnelian: the HIP engine runs the Qwen4 DFlash2 pack on gfx1100 too (upstream: CUDA only)
+        if backend not in ("cuda", "hip") or form == FORM_NONE:
             cfg["args"] = strip_draft_flags(args)
-            return Decision("dflash2", "mtp", NOT_THIS_CARD if backend != "cuda" else NOT_SERVED)
+            return Decision("dflash2", "mtp", NOT_THIS_CARD if backend not in ("cuda", "hip") else NOT_SERVED)
         pack = _flag_value(args, "--draft-model")
         head = (cfg.get("env") or {}).get("STRATA_DF2_HEAD", os.getenv("STRATA_DF2_HEAD", ""))
         vocab = None
