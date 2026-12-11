@@ -1139,7 +1139,7 @@ void launch_merge(int v2, const float* part_acc, const float* part_m, const floa
                    n_chunks, steps, attn, stride);
     else
         launch_pdl(attn_merge_kernel, dim3(n_head, n_q), dim3(HD), 0, st, part_acc, part_m, part_l, n_chunks, attn,
-                   stride, merge_bound() ? steps : nullptr);
+                   stride, merge_bound() ? steps : (const int32_t*) nullptr);
 }
 
 // qsa_decode_attn_batch's chunk pass: `n_q` queries' partials into `scratch` (one stride each).  `kernel` < 0 is the

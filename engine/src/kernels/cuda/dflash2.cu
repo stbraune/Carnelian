@@ -948,7 +948,7 @@ __global__ void __launch_bounds__(WARPS * 32) gemm8_kernel(Df2Segs segs, const i
 // the arithmetic of gemm8_kernel (lane l's partial sums run over the same steps in the same order, the same shuffle tree), so the result is bitwise the same;
 // what changes is the number of warps in flight: the small matrices (fc 2560 rows = 320 groups, the 640-row convolution kernels) fill only a third of the
 // card with one warp per group, and a warp that waits for its 4 KB step per row stalls the group.
-template <int WARPS, int R, int UNR>
+template <int WARPS, int R, int UNR, bool HIP_NT = false>
 __global__ void __launch_bounds__(WARPS * 32) gemm_rows_kernel(Df2Segs segs, const int8_t* xq_, const float* xd_, int n_in, int ncols) {
     const int8_t* DF2_PDL_RESTRICT xq = xq_;
     const float* DF2_PDL_RESTRICT xd = xd_;
@@ -978,7 +978,17 @@ __global__ void __launch_bounds__(WARPS * 32) gemm_rows_kernel(Df2Segs segs, con
         float dw[R];
 #pragma unroll
         for (int r = 0; r < R; ++r) {
+#if defined(__HIPCC__)
+            if constexpr (HIP_NT) {
+                using df2_v4i = int __attribute__((ext_vector_type(4)));
+                const df2_v4i v = __builtin_nontemporal_load(reinterpret_cast<const df2_v4i*>(wq + (size_t) st * 256 + r * 32));
+                w[r] = make_int4(v[0], v[1], v[2], v[3]);
+            } else {
+                w[r] = wq[(size_t) st * 256 + r * 32];
+            }
+#else
             w[r] = wq[(size_t) st * 256 + r * 32];
+#endif
             dw[r] = __half2float(wd[(size_t) st * 128 + r * 16]);
         }
         if constexpr (kDf2PdlPrefetch) { if (st == 0) pdl_wait(); }
@@ -2177,8 +2187,6 @@ static int df2_q4_auto(int rows) {
 // shapes (0 spill on sm_120, bitwise identical).
 static int df2_q8_auto(int rows) {
 #if defined(STRATA_USE_HIP)
-    // Carnelian: RDNA3 with WMMA (gfx1100..gfx1151) takes W=4, R=1, U=8 (20) for every matrix: measured on an RX 7900 XTX (gfx1100), gate+up -30%,
-    // down -14%, kv -21%, fc -8%; bitwise identical
     static strata::core::PerDeviceFlag<> gfx11_dev;
     int dev = 0;
     if (cudaGetDevice(&dev) != cudaSuccess) (void) cudaGetLastError();
@@ -2186,8 +2194,8 @@ static int df2_q8_auto(int rows) {
         cudaDeviceProp p;
         return cudaGetDeviceProperties(&p, d) == cudaSuccess && strata::kernels::gfx_arch_is_gfx11_wmma(p.gcnArchName);
     });
-    if (g11) return 20;
-#elif !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
+    if (g11) return 20;   // W=4, R=1, U=8: measured on RX 7900 XTX (gfx1100), gate+up -30%, down -14%, kv -21%, fc -8%; bitwise identical
+#elif !defined(__HIPCC__)
     int dev = 0;
     if (df2_current_dev(dev) && df2_dev_is_sm120(dev)) {
         // Measured RTX 5090 (sm_120) bitwise winners across all 16 Qwen4 & Flash-Next shapes:
@@ -2316,6 +2324,14 @@ void df2_gemm(const Df2Mat* mats, int n, const void* xq, const float* xd, int n_
                         : tune == 0               ? (rows % 32 == 0 ? 1 : 2)
                         : tune >= 2 && tune <= 26 ? tune
                                                   : df2_q8_auto(rows);
+#if defined(__HIPCC__)
+    static const bool df2_nt8 = [] { const char* e = std::getenv("STRATA_DF2_NT"); return e && e[0] == '1'; }();
+    if (df2_nt8 && variant == 20) {
+        launch_pdl(gemm_rows_kernel<4, 1, 8, true>, dim3(rows / 4), dim3(128), 0, st, segs, xqp, xd, n_in, ncols);
+        check("gemm8_nt");
+        return;
+    }
+#endif
 #define DF2_ROWS_CASE(V, W, R, U) case V: launch_pdl(gemm_rows_kernel<W, R, U>, dim3((rows / 8) * (8 / R) / W), dim3(W * 32), 0, st, segs, xqp, xd, n_in, ncols); break;
     switch (variant) {
         DF2_ROWS_CASE(10, 4, 4, 2)

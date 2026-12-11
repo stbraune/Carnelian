@@ -3626,10 +3626,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }();
             const bool sh_q8_ready = sh_fork && sh_qdedup_env && q8_ffn &&
                                      strata::kernels::cpu::expert_layout().native &&
+                                     (size_t) l < strata::kernels::cpu::expert_layout().fmt.size() &&
                                      !strata::kernels::cpu::expert_layout().fmt[(size_t) l].had_gu;
-            // Wide-64 (T>=9) zero-copy Q8_1 reuse: when gr_read_group(1) already wrote nat_xq_ on cs before ev_fork_
-            // and this layer has no Hadamard rotation (f.had_gu == false), nat_xq_ is read-only for the entire layer
-            // on both sh_stream and cs (eliminates 40 redundant native_quantize_q8_1 launches per verify step!).
+            // Wide-64 (T>=9) zero-copy Q8_1 reuse on CUDA.
             const bool sh_reuse_q8 =
 #if !defined(STRATA_USE_HIP) && !defined(__HIPCC__) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL)
                 q8_ffn && n >= 9 && strata::kernels::cpu::expert_layout().native &&
@@ -3943,10 +3942,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr) {
             cudaStreamWaitEvent(cs, ev_join_, 0);
         }
+        if (pcie_fork) cudaStreamWaitEvent(cs, ev_pjoin_, 0);   // STRATA_PCIE_FORK: the PCIe groups' rows
 #if defined(STRATA_Q4_OPT) && !defined(STRATA_USE_HIP) && !defined(__HIPCC__) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL)
         sh9_[grp] = {};
 #endif
-        if (pcie_fork) cudaStreamWaitEvent(cs, ev_pjoin_, 0);   // STRATA_PCIE_FORK: the PCIe groups' rows
         strata::dispatch::notef("combine layer: kind %ld (0 per-token, 1 multi, 2 multi+hits, 3 multi+hits gated)", (long) (sg_gated_[grp] ? 3 : (hits_in_combine || hits_pending) ? 2 : (dec_batch && n > 1 && native_moe_combine_enabled()) ? 1 : 0));
         if (sg_gated_[grp]) {   // STRATA_LFUSE: the shared expert's gate was not applied: the combine applies it (all rows are hits)
             try {

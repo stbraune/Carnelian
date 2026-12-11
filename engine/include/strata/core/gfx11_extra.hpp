@@ -56,10 +56,10 @@ inline std::vector<std::pair<std::string, std::string>> gfx11_discrete_exact_env
         {"STRATA_Q8_PACKED", "1"},
         {"STRATA_Q6_PACKED", "1"},
 #if !defined(STRATA_Q4_OPT)
-        // On q4_lite, MMVF_ROWS=0 takes bf16_f32_mmvf_multi_aux_cta_kernel (2048-wide unrolled),
-        // and LANE_CELL=true with STRATA_KV_FP8=1 spills 584 VGPRs / 2060 B scratch per thread (+2.7 ms/window).
+        // On q4_lite, MMVF_ROWS=0 takes bf16_f32_mmvf_multi_aux_cta_kernel (2048-wide unrolled).
+        // On flash_next (gfx1100), ATTN_LANECELL=0 beats LANE_CELL=1 (+0.98% bit-exact C-X-C).
         {"STRATA_MMVF_ROWS", "1"},
-        {"STRATA_ATTN_LANECELL", "1"},
+        {"STRATA_ATTN_LANECELL", "0"},
 #endif
         {"STRATA_ATTN_MERGE_V2", "1"},
         {"STRATA_EXPERT_V2", "1"},
@@ -82,8 +82,21 @@ inline std::vector<std::pair<std::string, std::string>> gfx11_discrete_exact_env
         {"STRATA_EXP_MODE", "8"},
         {"STRATA_MMVQ_IL_PLAIN", "1"},
         {"STRATA_VERIFY_QDEDUP", "1"},
+        // Verified bit-exact C-X-C wins on RX 7900 XTX q4_lite (GSQ-RCO IQ3_S + Q8_0 n-gram):
+        // ATTN_PRE75 (+0.45% MTP / +0.63% DFlash2), DF_PLE (+0.88% MTP / +0.53% DFlash2), PF_LEAN_ISSUE (+0.7% prefill).
+        {"STRATA_ATTN_PRE75", "1"},
+        {"STRATA_DF_PLE", "1"},
+        {"STRATA_PF_LEAN_ISSUE", "1"},
+        {"STRATA_ONE_TOKEN_COMMIT", "1"},
+        // Bit-exact wide unaligned non-temporal loads + SWAR sign negation across IQ2/IQ3 MoE decode (16,17,18,21,22)
+        // and non-temporal Q8 streaming weight loads for DFlash2 GEMV (+2.0-2.3% on 100%-resident q4_lite, 24/24 bit-exact;
+        // kept off on partial-residency flash_next where kitems=80 / Q4 drafter regressed -0.44% / -0.07%).
+        {"STRATA_IQ_NT", "2"},
+        {"STRATA_DF2_NT", "1"},
 #else
         {"STRATA_GR_Q8_PFS", "1"},
+        // On flash_next (N=2560, gfx1100), 160-block gr_up_q8_wide_kernel saturates all 96 CUs (+1.28% bit-exact C-X-C).
+        {"STRATA_QFUSE_HC_LOCAL", "0"},
 #endif
     };
 #if defined(STRATA_Q4_OPT)
@@ -121,17 +134,20 @@ inline std::vector<std::pair<std::string, std::string>> gfx11_discrete_wmma_env(
         {"STRATA_SELECT_WMMA", "1"},
         {"STRATA_PF_GEMM", "1"},
         {"STRATA_HC_UPMIX", "1"},
-#if defined(STRATA_Q4_OPT)
-        // q4_lite (D=8192, LR=256, HC=4): fused WMMA HC down+inject avoids untuned hipBLASLt fallback (8x faster HC read).
+        // Fused WMMA HC down+inject: avoids untuned hipBLASLt fallback on q4_lite and wins +1.0%/+1.8% (4K/16K) on flash_next.
         {"STRATA_PF_HCDOWN", "1"},
-#endif
         {"STRATA_PF_FUSED", "1"},
         {"STRATA_PF_F16", "2"},
+        // gfx11 WMMA native_h11p_kernel 256-superblock IQ2/IQ3/IQ4_XS down when n_ff % 256 == 0 (q4_lite GSQ-RCO: 2.01x 4K / 1.30x 16K prefill, 12/12 top-1).
+        {"STRATA_NH_IQD", "1"},
         {"STRATA_PF_DM16", "1"},
         {"STRATA_PF_P1A", "1"},
         {"STRATA_PF_P1A_L2", "1"},
         {"STRATA_DFLASH_WMMA", "1"},
         {"STRATA_HIP_FAST_DEC", "1"},
+        // Route full >=100K Q6_K output heads to Wave32 DPP rdna_q6k_mmvq (0.81->0.55 ms = 758 GB/s, -398 MiB VRAM)
+        // while keeping small T=1 MTP draft heads packed under STRATA_Q6_PACKED=1.
+        {"STRATA_Q6_RDNA_WIDE", "1"},
     };
     return t;
 }

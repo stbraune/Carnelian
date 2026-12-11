@@ -1389,6 +1389,7 @@ static bool scan_unroll_on() {
     static const bool on = [] { const char* v = std::getenv("STRATA_SCAN_UNROLL"); return v == nullptr || v[0] != '0'; }();
     return on;
 }
+
 bool sample_tokens_slots(const float* logits, int n_vocab, const SamplerSlotRow* rows, int n_rows, int* out, void* stream) {
 #if defined(__HIPCC__)
     (void) logits; (void) n_vocab; (void) rows; (void) n_rows; (void) out; (void) stream;
@@ -1420,7 +1421,6 @@ bool sample_tokens_slots(const float* logits, int n_vocab, const SamplerSlotRow*
     return true;
 #endif
 }
-
 void sample_tokens(const float* logits, int n_tokens, int n_vocab, const int* history, int history_len,
                    const SamplerParams& p_in, int* out, void* stream) {
     SamplerParams p = p_in;

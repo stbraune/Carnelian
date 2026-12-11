@@ -480,16 +480,20 @@ void native_moe_combine_multi_hits_gated(const float* hits, const float* weights
                                          void* stream) {
     if (!stream || n_embd <= 0 || k < 1 || k > 15 || n_tok < 1 || !shared || !shared_gate)
         throw std::invalid_argument("native MoE combine (hits, gated) requires a stream, width, 1..15 experts, tokens");
+#if defined(__HIPCC__)
     if (k == KU && (n_embd & 3) == 0 &&
         (((uintptr_t) hits | (uintptr_t) shared | (uintptr_t) output) & 15u) == 0) {
-        // Carnelian: the vec4 zero-add gated combine (as the scalar kernel's rounding) on every card
         const int64_t n4 = n_embd >> 2;
         combine_kU_vec4_hits_gated<<<dim3(unsigned((n4 + 127) / 128), (unsigned) n_tok), 128, 0, static_cast<cudaStream_t>(stream)>>>(
             reinterpret_cast<const float4*>(hits), weights, reinterpret_cast<const float4*>(shared),
             shared_gate, reinterpret_cast<float4*>(output), n4);
     } else {
-        launch_combine<true, true>(hits, weights, shared, output, n_embd, k, n_tok, static_cast<cudaStream_t>(stream), shared_gate);
+        combine<true, true><<<dim3(unsigned((n_embd + 255) / 256), (unsigned) n_tok), 256, 0, static_cast<cudaStream_t>(stream)>>>(
+            hits, weights, shared, output, n_embd, int(k), shared_gate);
     }
+#else
+    launch_combine<true, true>(hits, weights, shared, output, n_embd, k, n_tok, static_cast<cudaStream_t>(stream), shared_gate);
+#endif
     const auto error = cudaGetLastError();
     if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
 }

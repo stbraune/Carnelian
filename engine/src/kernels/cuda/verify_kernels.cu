@@ -836,6 +836,7 @@ bool gdn_norm128() {
     static const bool on = [] { const char* v = std::getenv("STRATA_GDN_NORM128"); return v == nullptr || std::atoi(v) != 0; }();
     return on;
 }
+
 #if !defined(__HIPCC__) && STRATA_VERIFY_MAX_T >= 16
 #if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 900)
 #define STRATA_GDN_PDL_RESTRICT
@@ -2567,9 +2568,9 @@ __device__ __forceinline__ unsigned strata_match_any_bits(unsigned v) {
 #else
 __device__ __forceinline__ bool strata_any_32(bool pred) { return __any_sync(0xffffffffu, pred) != 0; }
 #endif
-__device__ __forceinline__ int32_t topk_256x8_warp(const float* __restrict__ logits,
-                                                    int32_t* __restrict__ ids,
-                                                    float* __restrict__ weights) {
+__device__ __forceinline__ int32_t topk_256x8_warp(const float* STRATA_PDL_RESTRICT logits,
+                                                    int32_t* STRATA_PDL_RESTRICT ids,
+                                                    float* STRATA_PDL_RESTRICT weights) {
     const int lane = threadIdx.x;
     float values[8];
 #pragma unroll
@@ -3371,7 +3372,8 @@ void resident_plan(const int32_t* ids, int n_entries, int k, const int32_t* res_
     }
     check("resident_plan");
 }
-#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__)
+#if defined(STRATA_Q4_OPT)
+#if !defined(__HIPCC__)
 namespace {
 constexpr int kMtpPickBlocks = 32;
 constexpr int kMtpPickThreads = 256;
@@ -3679,13 +3681,11 @@ void mtp_greedy_select_prob(const float* logits, int n_vocab, const int32_t* dvo
         tok_dst, m_out, j, m_prob, (MtpPickScratch*) scratch);
     check("mtp_greedy_select_prob");
 }
-
-#elif defined(STRATA_Q4_OPT)   // HIP: the fused MTP pick kernels are CUDA-only
+#else
 void mtp_greedy_select_prob(const float*, int, const int32_t*, const float*, int64_t, const int32_t*,
                             float*, int32_t*, float*, int32_t*, int32_t*, int, float*, void*, void*) {}
 #endif
-// Carnelian: the fused 256 x 8 router / plan kernels below build for HIP wave32 too
-#if defined(STRATA_Q4_OPT)
+
 bool route_and_plan_256x8_supported() {
     if (!strata::core::q4_opt_enabled()) return false;
 #if defined(__HIPCC__)
@@ -3729,7 +3729,6 @@ void route_and_plan_256x8(const float* logits, int32_t* ids, float* weights, int
     }
     check("route_and_plan_256x8");
 }
-
 #endif
 void resident_hits_plan(const int32_t* ids, int n_entries, int k, const int32_t* res_layer, int n_expert,
                         const uint8_t* cache_base, const unsigned long long* slot_off, long long blob, int32_t* plan,

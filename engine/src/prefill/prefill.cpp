@@ -6503,7 +6503,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             sg_done = bf16_dot_rows(m.mixed_bf, (const uint16_t*) wgi->data, m.sg, T, m.cs);
 #endif
                         if (!sg_done) {
-                            pf_spans(T, [&](int64_t s0, int64_t tp) {   // STRATA_PF_PIECE
+                            pf_spans(T, [&](int64_t s0, int64_t tp) {
                                 m.gemm.bf16(m.mixed_bf + s0 * N, (const uint16_t*) wgi->data, m.sg + s0, tp, 1, N);
                             });
                             if (m.mixed_bf_lo) m.gemm.bf16(m.mixed_bf_lo, (const uint16_t*) wgi->data, m.sg, T, 1, N, 0, 1.0f);
@@ -6521,7 +6521,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #ifdef STRATA_WITH_LOOP
                         if (loop_on) strata::kernels::loop_lora_add_f16(m.sh_h, kFF, m.shared, (int) N, pass, l, strata::kernels::LoopTarget::kShDown, (int) T, m.cs);
 #endif
-
                         return true;
                     };
                     // Only the router needs to finish before readback. Queue the shared expert afterwards

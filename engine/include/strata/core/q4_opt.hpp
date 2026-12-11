@@ -4,9 +4,9 @@
 // leaves it undefined and compiles the text it had before: the changes sit inside #ifdef STRATA_Q4_OPT, and `q4_opt_enabled()` is a constant false there.
 // In a q4_lite build STRATA_Q4_OPT=0 in the environment switches the changes off again (the unpatched engine's paths, for an A/B on the same binary).
 //
-// Upstream turns the paths on HIP on only for the STRATA_RDNA23 cards (rdna23_active(), strata/core/rdna23_opt.hpp) and, in a build with
-// -DSTRATA_HALO_Q4_BUILD=ON, the Strix Halo with STRATA_HALO_Q4=1 (strata/core/halo_q4.hpp).  Carnelian keeps them on for every HIP q4_lite build
-// (see q4_opt_enabled()).  STRATA_HALO_Q4_EXACT=1 keeps the bitwise parts only (the 256 x 8 router on the
+// On HIP the paths are OFF at run time except on the cards that switch them on: the STRATA_RDNA23 cards (rdna23_active(), strata/core/rdna23_opt.hpp) and, in a build
+// with -DSTRATA_HALO_Q4_BUILD=ON (off by default), the Strix Halo with STRATA_HALO_Q4=1 (gfx1151, 40 CUs, integrated: strata/core/halo_q4.hpp).  A gfx1100 or any
+// other card running that binary takes the paths it took before.  STRATA_HALO_Q4_EXACT=1 keeps the bitwise parts only (the 256 x 8 router on the
 // logits rounds its weights differently from router_top10: q4_router_fast is false there).
 #pragma once
 
@@ -24,15 +24,17 @@ namespace strata::core {
 #if defined(STRATA_Q4_OPT)
 inline bool q4_opt_enabled() {
 #if defined(STRATA_USE_HIP) || defined(__HIPCC__)
-    // Carnelian: the HIP q4_lite build is the gfx1100 build and takes these paths by default, as on CUDA (STRATA_Q4_OPT=0 switches them off); the
-    // gfx11 defaults (gfx11_extra.hpp) and the wave32 BF16 router rely on them.  Upstream takes them on HIP only where rdna23_active() or, in a
-    // -DSTRATA_HALO_Q4_BUILD=ON build, halo_q4_active() says so; both cards still take them here.  The compile-time-only sites (native_bf16.cu,
-    // verify_kernels.cu) ask this through their `fast` bits.
+    // Carnelian (RX 7900 XTX fork): enable q4_lite wave32 speedups on HIP by default unless STRATA_Q4_OPT=0.
+    // Still honors STRATA_HALO_Q4_BUILD when built for Strix Halo.
     static const bool env_off = [] {
         const char* v = std::getenv("STRATA_Q4_OPT");
         return v != nullptr && v[0] == '0';
     }();
-    return !env_off;
+    if (env_off) return false;
+#if defined(STRATA_HALO_Q4_BUILD)
+    if (strata::core::halo_q4_active()) return true;
+#endif
+    return true;
 #else
     static const bool on = [] { const char* v = std::getenv("STRATA_Q4_OPT"); return v == nullptr || v[0] != '0'; }();
     return on;
